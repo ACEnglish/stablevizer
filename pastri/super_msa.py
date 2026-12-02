@@ -4,7 +4,7 @@ import sys
 import argparse
 from itertools import chain
 from collections import defaultdict
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -34,40 +34,58 @@ def parse_args(args):
     return args
 
 def _index(fa):
-    """Map region -> (byte_start, byte_end) from the .fai. Memory is O(regions), not O(reads)."""
-    idx, cur, start, prev_end = {}, None, 0, 0
+    """region -> [lo, hi] byte span covering all its records (interleaving allowed)."""
+    idx, prev_end = {}, 0
     with open(fa + '.fai') as f:
         for line in f:
             name, ln, off, lb, lw = line.rstrip('\n').split('\t')[:5]
             ln, off, lb, lw = int(ln), int(off), int(lb), int(lw)
             end = off + ln + ((ln - 1) // lb) * (lw - lb) if ln else off
             key = _KEY.match(name).group(1)
-            if key != cur:
-                if cur is not None:
-                    idx[cur] = (start, prev_end)
-                cur, start = key, prev_end
+            if key in idx:
+                idx[key][1] = end            # .fai is in file order, so hi only grows
+            else:
+                idx[key] = [prev_end, end]   # record start = previous record's end
             prev_end = end
-    if cur is not None:
-        idx[cur] = (start, prev_end)
     return idx
 
-def _read(fh, span):
-    fh.seek(span[0])
-    data = fh.read(span[1] - span[0]).decode().strip().lstrip('>')
-    out = []
-    for rec in data.split('\n>'):
-        h, _, s = rec.partition('\n')
-        out.append((h.strip(), ''.join(s.split())))
+def _read(fh, key, lo, hi, chunk):
+    """Stream [lo, hi) in chunks, keeping only records of `key`. Assumes LF newlines."""
+    pre, out = (key + '_').encode(), []
+    def take(rec):
+        if rec.startswith(pre):
+            h, _, s = rec.partition(b'\n')
+            out.append((h.decode().strip(), ''.join(s.decode().split())))
+    fh.seek(lo)
+    tail, pos = (b'\n' if lo == 0 else b''), lo
+    while pos < hi:
+        buf = fh.read(min(chunk, hi - pos))
+        if not buf:
+            break
+        pos += len(buf)
+        parts = (tail + buf).split(b'\n>')
+        tail = parts.pop()                   # last piece may be an incomplete record
+        for p in parts:
+            take(p)
+    take(tail)
     return out
 
-def grouped_reads(fastas):
+def grouped_reads(fastas, chunk=1 << 24):
     """Yield [[fasta1_entries], [fasta2_entries], ...] per chrom:start-end.
     Entries are (header, sequence) tuples; a file lacking the region gives []."""
     idxs = [_index(f) for f in fastas]
-    fhs = [open(f, 'rb') for f in fastas]
+    first = {}
+    for fi, ix in enumerate(idxs):
+        for k, (lo, _) in ix.items():
+            first.setdefault(k, (fi, lo))
+    keys = sorted(first, key=first.get)      # first file is read ~sequentially
+    fhs = [open(f, 'rb', buffering=0) for f in fastas]
     try:
-        for key in dict.fromkeys(chain.from_iterable(idxs)):  # union of regions, first-seen order
-            yield [_read(fh, ix[key]) if key in ix else [] for fh, ix in zip(fhs, idxs)]
+        with ThreadPoolExecutor(len(fastas)) as ex:  # one in-flight read per file hides NFS latency
+            for k in keys:
+                yield list(ex.map(
+                    lambda a: _read(a[0], k, *a[1][k], chunk) if k in a[1] else [],
+                    zip(fhs, idxs)))
     finally:
         for fh in fhs:
             fh.close()
@@ -81,6 +99,8 @@ def build_proto_hap(samples, sequences):
         for s_name, s_seq in entries:
             # >{chrom}:{start}-{end}_{hap}_{rname}
             region, hap, read_name = s_name.split('_', maxsplit=2)
+            if hap == '0' or not s_seq:
+                continue
             lookup[samp.protocol + '_' + hap].append((read_name, s_seq))
     return region, lookup
 
@@ -89,10 +109,11 @@ def run_sequence_tr_caller(samples, sequences):
     # TR annotations on sequences. Multiple regions per-read is possible
     motif_annotations = []
     region, lookup = build_proto_hap(samples, sequences)
-    n_msa = 0
     for proto_hap, seqs in lookup.items():
+        # Shouldn't happend, but just in case there's no reads
+        if not seqs:
+            continue
         names, msa = make_msa(seqs)
-        n_msa += 1
         motif_annotations += annotate_locus(names, msa, proto_hap, min_allele_frac=0.01)
     motif_annotations = pd.DataFrame(motif_annotations)
     # Sometimes, no sequences become annotated
@@ -171,7 +192,7 @@ if __name__ == '__main__':
 
     with ProcessPoolExecutor(max_workers=args.threads) as executor:
         tasks = (
-            (samples, sequences) for sequences in grouped_reads(fastas)
+            (samples, sequences) for sequences in grouped_reads(args.fastas)
         )
 
         results = bounded_map(executor, run_sequence_tr_caller, tasks, max_pending=args.threads * 4)
