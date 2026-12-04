@@ -75,7 +75,7 @@ fi
 up_pos=$(expr $start_pos - $BUFF)
 dn_pos=$(expr $end_pos + $BUFF)
 
-samtools view --region-file <(echo -e "${chrom}\t${start_pos}\t${end_pos}") \
+samtools view --region-file <(echo -e "${chrom}\t${up_pos}\t${dn_pos}") \
     -O BAM ${bam} | samtools fastq > ${output}.reads.fq
 awk 'NR%4==1 {printf(">%s\n", substr($0,2))} NR%4==2 {print}' ${output}.reads.fq > ${output}.reads.fa
 
@@ -95,6 +95,7 @@ python ${SRCDIR}/extract_between.py \
     --clipped ${output}.clipped.fa
 
 python ${SRCDIR}/plot_read_quality.py \
+    --max-plots 0 \
     -i ${output}.inserts.fa \
     -c ${output}.clipped.fa \
     -p ${output} ${output}.reads.fq

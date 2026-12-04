@@ -125,12 +125,18 @@ def run_sequence_tr_caller(samples, sequences):
 
     instability_table = instability_metrics(motif_annotations, key_on='is_somatic')
     results = instability_caller(motif_annotations, instability_table)
+    chrom, start, end = re.split(':|-', region)
     if results is not None:
-        results.insert(0, 'locus', region)
+        results.insert(0, 'chrom', chrom)
+        results.insert(1, 'start', start)
+        results.insert(2, 'end', end)
 
-    motif_annotations['proto_hap'] = motif_annotations['locus']
-    motif_annotations['locus'] = region
-
+    motif_annotations.insert(0, 'chrom', chrom)
+    motif_annotations.insert(1, 'start', start)
+    motif_annotations.insert(2, 'end', end)
+    ph = motif_annotations['locus'].str.split('_', expand=True)
+    motif_annotations.insert(3, 'protocol', ph[0])
+    motif_annotations.insert(4, 'haplotype', ph[1])
     return motif_annotations, results
 
 def instability_caller(motifs, unstable):
@@ -181,8 +187,8 @@ def instability_caller(motifs, unstable):
     return motif_result
 
 
-if __name__ == '__main__':
-    args = parse_args(sys.argv[1:])
+def call_main(args):
+    args = parse_args(args)
     samples = [SMaHTid.from_re(os.path.basename(_)) for _ in args.fastas]
 
     r_header = True
@@ -206,3 +212,7 @@ if __name__ == '__main__':
 
     reads_out.close()
     calls_out.close()
+
+if __name__ == '__main__':
+    call_main(sys.argv[1:])
+    
