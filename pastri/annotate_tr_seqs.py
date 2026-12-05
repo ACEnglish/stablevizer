@@ -112,7 +112,7 @@ def canonical_motif(motif):
 # Default params are: (2, 7, 7, 80, 10, 50, 500)
 # Adotto params are: (3, 7, 7, 80, 5, 5, 500)
 # ----------------------------------------------------------------------------
-def detect_trs_trf(seq, name, trf="trf", params=(2, 7, 7, 80, 10, 50, 500)):
+def detect_trs_trf(seq, name, trf="trf", params=(3, 7, 7, 80, 10, 10, 20)):
     """Tandem Repeats Finder. Returns list of dicts (0-based half-open on `seq`)."""
     with tempfile.TemporaryDirectory() as d:
         fa = Path(d) / "cons.fa"
