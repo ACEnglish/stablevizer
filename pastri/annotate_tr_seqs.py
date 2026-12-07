@@ -201,44 +201,48 @@ def classify(seg_len, alleles, period, tol):
 # ----------------------------------------------------------------------------
 # Locus driver
 # ----------------------------------------------------------------------------
-def annotate_locus(names, seqs, locus, trf="trf", ploidy=1, min_allele_frac=0.15):
+def annotate_locus(names, seqs, locus, trf="trf"):
     cons, col_of_cons = msa_consensus(seqs)
     if not cons:
         return []
 
-    detect = lambda s, n: detect_trs_trf(s, n, trf=trf)
-    regions = harmonize_regions(detect(cons, locus + "_consensus"))
+    regions = harmonize_regions(detect_trs_trf(cons, locus + "_consensus", trf="trf"))
     if not regions:
-        #print(f"[{locus}] no TR detected in consensus", file=sys.stderr)
         return []
-
+        
     cums = [ungapped_prefix_counts(s) for s in seqs]
     ungapped = ["".join(ch for ch in s if ch != "-") for s in seqs]
     rows = []
 
     for ri, reg in enumerate(regions):
-        c0, c1 = col_of_cons[reg["start"]], col_of_cons[reg["end"] - 1]  # inclusive MSA columns
-        per_read = []
-        for name, u, cum in zip(names, ungapped, cums):
-            seg = u[cum[c0]:cum[c1 + 1]]  # includes insertion columns inside the TR span
-            cn, ed = count_copies(seg, reg["motif"])
-            purity = (1 - ed / len(seg)) if (ed is not None and seg) else float("nan")
-            per_read.append((name, seg, cn, purity))
+            c0, c1 = col_of_cons[reg["start"]], col_of_cons[reg["end"] - 1]  # inclusive MSA columns
+            per_read = []
+            for name, u, cum in zip(names, ungapped, cums):
+                seg = u[cum[c0]:cum[c1 + 1]]  # includes insertion columns inside the TR span
+                cn, ed = count_copies(seg, reg["motif"])
+                purity = (1 - ed / len(seg)) if (ed is not None and seg) else float("nan")
+                per_read.append((name, seg, cn, purity))
 
-        alleles, tol = call_alleles([len(s) for _, s, _, _ in per_read], reg["period"],
-                                    ploidy=ploidy, min_allele_frac=min_allele_frac)
+            germ_len = reg['end'] - reg['start']
+            period = reg['period']
+            
+            for name, seg, cn, purity in per_read:
+                delta_bp = len(seg) - germ_len
+                delta_units = delta_bp / period
+                
+                rows.append(dict(
+                    locus=locus, region=ri,
+                    cons_start=reg["start"], cons_end=reg["end"],
+                    motif=reg["motif"],
+                    period=period,
+                    read=name, 
+                    tr_len_bp=len(seg), 
+                    copy_number=round(cn, 2), 
+                    purity=round(purity, 3),
+                    germline_alleles_bp=germ_len,
+                    delta_units=round(delta_units, 2)
+                ))
 
-        for name, seg, cn, purity in per_read:
-            status, allele, d_units = classify(len(seg), alleles, reg["period"], tol)
-            rows.append(dict(
-                locus=locus, region=ri,
-                cons_start=reg["start"], cons_end=reg["end"],
-                motif=reg["motif"], motif_rc=revcomp(reg["motif"]), period=reg["period"],
-                read=name, tr_len_bp=len(seg), copy_number=round(cn, 2), purity=round(purity, 3),
-                germline_alleles_bp=alleles[0],
-                nearest_allele_bp=allele, delta_units=round(d_units, 2) if d_units == d_units else None,
-                status=status,
-            ))
     return rows
 
 
