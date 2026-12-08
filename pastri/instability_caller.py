@@ -12,10 +12,8 @@ import pandas as pd
 from tqdm import tqdm
 
 from pastri.smahtid import SMaHTid
-# TODO: make_msa and annotate_locus need to be cleaned up
-from pastri.motif_caller import make_msa
-from pastri.trlib import annotate_locus
 from pastri.scan import bounded_map
+from pastri.trlib import annotate_locus
 
 _KEY = re.compile(r'(.+?:\d+-\d+)_')
 
@@ -127,7 +125,15 @@ def grouped_reads(fastas, chunk=1 << 24):
 #####################
 # Primary Functions #
 #####################
-
+def make_msa(reads):
+    """
+    Returns tuple of all the names and all their sequences
+    """
+    all_seqs = sorted(reads, reverse=True, key=lambda x: len(x[1]))
+    all_names, all_seqs = map(list, zip(*all_seqs))
+    aligner = pyabpoa.msa_aligner()
+    aln_result = aligner.msa(all_seqs, False, True)
+    return all_names, aln_result.msa_seq
 
 def build_proto_hap(samples, sequences, flip=False):
     """

@@ -6,11 +6,9 @@ import pastri
 from pastri import __version__
 from pastri.msa import msa_main
 from pastri.scan import scan_main
-from pastri.plume import plume_main
-from pastri.origin import origin_main
+from pastri.instability_caller import call_main
 from pastri.ksom.__main__ import main as ksom_main
 from pastri.smahtid import smahtid_main, quick_smahtid_main
-from pastri.instability_caller import call_main
 
 def flat_version(args):
     """Print the version"""
@@ -29,16 +27,16 @@ TOOLS = {
          "version": flat_version,
 
          # TODO improve
-         "plume": plume_main, # This should just be a plot
-         #"plump": plump_main, # This should just be a plot
          "msa": msa_main, # Good for debugging / vis
+         #"plume": plume_main, # This should just be a plot
+         #"plump": plump_main, # This should just be a plot
 
          # TODO add
          # bb_imbalance is a utility that's used
          # cnv-toy is a utility that belongs here
             
          # Questionable
-         "origin": origin_main,
+         #"origin": origin_main,
 
          # Deprecated
          #"select": selector_main,
@@ -48,13 +46,12 @@ TOOLS = {
 USAGE = f"""\
 Pastri v{__version__} - Pattern Analysis of Somatic TR Instability
 
-    tr       Extract locus info from qdpi
-    scan     Scan loci with plume light
-    plume    Analyze plume patterns
-    plump    Analyze plump patterns
-    origin   Tissue origin and batch effect tests
+    scan     Scan qdpi bed files to identify candidate TR loci
+    call     Call TR instability from qdpi fasta files
     ksom     Kmer based self-organizing map
     smhtid   SMaHT nomenclature deconvolution
+    qsmhtid  Quick lookup of SMaHT nomenclature
+    msa      Make abpoa MSA alignments for `alv` visualization
     version  Print the version and exit
 """
 
