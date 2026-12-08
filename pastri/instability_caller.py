@@ -218,14 +218,8 @@ def instability_caller(samples, sequences, min_delta=10):
     reads['is_somatic'] = (reads['tr_len_bp'] -
                            reads['germline_alleles_bp']).abs() >= min_delta
 
-    chrom, start, end = re.split(':|-', region)
-    reads.insert(0, 'chrom', chrom)
-    reads.insert(1, 'start', start)
-    reads.insert(2, 'end', end)
-
-    ph = reads['locus'].str.split('_', expand=True)
-    reads.insert(3, 'protocol', ph[0])
-    reads.insert(4, 'haplotype', ph[1])
+    reads[['chrom', 'start', 'end']] = re.split(':|-', region)
+    reads[['protocol', 'haplotype']] = reads['locus'].str.split('_', expand=True)
     reads.drop(columns=['locus'], inplace=True)
 
     # Make Calls
@@ -244,7 +238,6 @@ def instability_caller(samples, sequences, min_delta=10):
 
     group_cols = ["chrom", "start", "end", "protocol", "haplotype", "region", "motif"]
     stats = ["mean", "median", "min", "max"]
-
     group = weighted.groupby(group_cols, as_index=False)
 
     calls = (group
