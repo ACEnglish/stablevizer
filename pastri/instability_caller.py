@@ -7,6 +7,7 @@ from functools import partial
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
+import pyabpoa
 import numpy as np
 import pandas as pd
 from tqdm import tqdm
@@ -26,7 +27,6 @@ READS_COLS = ['chrom', 'start', 'end', 'protocol', 'haplotype', 'read', 'region'
               'delta_units',
               'purity',
               'motif',
-              'motif_rc',
               'cons_start',
               'cons_end',
               ]
@@ -36,7 +36,6 @@ CALLS_COLS = ['chrom', 'start', 'end', 'protocol', 'haplotype', 'region',
               'type',
               'instability',
               'soma_bp_reads',
-              'soma_unit_reads',
               'coverage',
               'vaf',
               'germ_purity',
@@ -232,17 +231,23 @@ def instability_caller(samples, sequences, min_delta=10):
     # Make Calls
     weighted = reads.assign(
         _w=(reads["purity"] * reads["delta_units"].abs()),
+
         germline_unit=lambda df: df["delta_units"].where(~df["is_somatic"]),
         somatic_unit=lambda df: df["delta_units"].where(df["is_somatic"]),
-        somatic_bp=lambda df: df["tr_len_bp"].where(~df["is_somatic"]),
+
+        germline_bp=lambda df: df["tr_len_bp"].where(~df["is_somatic"]),
+        somatic_bp=lambda df: df["tr_len_bp"].where(df["is_somatic"]),
+
+        germline_purity=lambda df: df["purity"].where(~df["is_somatic"]),
+        somatic_purity=lambda df: df["purity"].where(df["is_somatic"]),
     )
-    group_cols = ["TRID", "Sample", "Allele", "region", "motif"]
+
+    group_cols = ["chrom", "start", "end", "protocol", "haplotype", "region", "motif"]
     stats = ["mean", "median", "min", "max"]
 
     group = weighted.groupby(group_cols, as_index=False)
 
-    calls = (
-        group
+    calls = (group
         .agg(
             instability=("_w", "mean"),
             soma_bp_reads=("is_somatic", "sum"),
@@ -250,6 +255,10 @@ def instability_caller(samples, sequences, min_delta=10):
             coverage=("is_somatic", "size"),
             germline_bp_median=("tr_len_bp", "median"),
             soma_bp_median=("somatic_bp", "median"),
+            germ_purity=("germline_purity", "mean"),
+            soma_purity=("somatic_purity", "mean"),
+            germ_mid_bp=("germline_bp", "median"),
+            soma_mid_bp=("somatic_bp", "median"),
             **{f"germ_{s}": ("germline_unit", s) for s in stats},
             **{f"soma_{s}": ("somatic_unit", s) for s in stats},
 
@@ -258,6 +267,10 @@ def instability_caller(samples, sequences, min_delta=10):
             "instability": 4,
             "germline_bp_median": 1,
             "somatic_bp_median": 1,
+            "germ_purity": 4,
+            "soma_purity": 4,
+            "germ_mid_bp": 1,
+            "soma_mid_bp": 1,
             **{f"germ_{s}": 1 for s in stats},
             **{f"soma_{s}": 1 for s in stats},
         })
@@ -269,8 +282,9 @@ def instability_caller(samples, sequences, min_delta=10):
         .reset_index(name="type")
     )
 
+    # germ_purity    soma_purity    germ_mid_bp    soma_mid_bp
     calls = calls.merge(inst_types, on=group_cols, how="left")
-    calls['vaf'] = (cals['soma_bp_reads'] / calls['coverage']).round(4)
+    calls['vaf'] = (calls['soma_bp_reads'] / calls['coverage']).round(4)
 
     return reads, calls
 
@@ -305,6 +319,7 @@ def call_main(args):
     Tool main entry point
     """
     args = parse_args(args)
+    print("starting", file=sys.stderr)
     samples = [SMaHTid.from_re(os.path.basename(_)) for _ in args.fastas]
 
     reads_out = open(f'{args.output}.reads.tsv', 'w')
@@ -333,6 +348,7 @@ def call_main(args):
 
     reads_out.close()
     calls_out.close()
+    print("finished", file=sys.stderr)
 
 
 if __name__ == '__main__':
