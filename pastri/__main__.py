@@ -5,14 +5,12 @@ from importlib.metadata import version
 import pastri
 from pastri import __version__
 from pastri.msa import msa_main
+from pastri.scan import scan_main
 from pastri.plume import plume_main
-#from pastri.plump import plump_main
 from pastri.origin import origin_main
 from pastri.ksom.__main__ import main as ksom_main
 from pastri.smahtid import smahtid_main, quick_smahtid_main
-from pastri.scan import scan_main
-from pastri.motif_caller import motif_caller_main
-from pastri.super_msa import call_main
+from pastri.instability_caller import call_main
 
 def flat_version(args):
     """Print the version"""
@@ -29,18 +27,22 @@ TOOLS = {
          "smahtid": smahtid_main,
          "qsmahtid": quick_smahtid_main,
          "version": flat_version,
+
          # TODO improve
          "plume": plume_main, # This should just be a plot
          #"plump": plump_main, # This should just be a plot
          "msa": msa_main, # Good for debugging / vis
 
+         # TODO add
+         # bb_imbalance is a utility that's used
+         # cnv-toy is a utility that belongs here
+            
          # Questionable
          "origin": origin_main,
 
          # Deprecated
          #"select": selector_main,
          #"tr": locus_setup_main,
-         #"motif_caller": motif_caller_main,
 }
 
 USAGE = f"""\
