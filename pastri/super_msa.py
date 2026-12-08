@@ -14,7 +14,7 @@ from tqdm import tqdm
 from pastri.smahtid import SMaHTid
 # TODO: make_msa and annotate_locus need to be cleaned up
 from pastri.motif_caller import make_msa
-from pastri.annotate_tr_seqs import annotate_locus
+from pastri.trlib import annotate_locus
 from pastri.scan import bounded_map
 
 _KEY = re.compile(r'(.+?:\d+-\d+)_')
