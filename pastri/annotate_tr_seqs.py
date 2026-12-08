@@ -27,38 +27,15 @@ Usage
 
 Deps: pandas; edlib (pip install edlib); TRF binary on PATH for trf;
 """
-import argparse
-import math
 import subprocess
-import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
-
-import pandas as pd
-from tqdm import tqdm
-
-MSA_EXTS = {".fa", ".fasta", ".fna", ".aln", ".afa", ".msa"}
 
 
 # ----------------------------------------------------------------------------
 # IO / MSA helpers
 # ----------------------------------------------------------------------------
-def read_fasta(path):
-    names, seqs, cur = [], [], []
-    for line in Path(path).read_text().splitlines():
-        if line.startswith(">"):
-            if names:
-                seqs.append("".join(cur).upper())
-            names.append(line[1:].split()[0])
-            cur = []
-        elif line.strip():
-            cur.append(line.strip())
-    if names:
-        seqs.append("".join(cur).upper())
-    assert len({len(s) for s in seqs}) == 1, f"{path}: sequences are not aligned (unequal lengths)"
-    return names, seqs
-
 
 def msa_consensus(seqs, gap="-"):
     """Majority consensus. Columns where gaps are >50% are dropped.
@@ -93,10 +70,6 @@ def primitive_root(motif):
         if n % p == 0 and motif[:p] * (n // p) == motif:
             return motif[:p]
     return motif
-
-
-def revcomp(s):
-    return s[::-1].translate(str.maketrans("ACGTN", "TGCAN"))
 
 
 def canonical_motif(motif):
@@ -169,36 +142,6 @@ def count_copies(seg, motif):
 
 
 # ----------------------------------------------------------------------------
-# Germline vs somatic calling for one region
-# ----------------------------------------------------------------------------
-def call_alleles(lengths, period, ploidy=2, min_allele_frac=0.15, tol_bp=None):
-    """Greedy length clustering -> germline allele lengths (<= ploidy)."""
-    tol = tol_bp if tol_bp is not None else max(2, period - 1)
-    remaining = list(lengths)
-    total = len(lengths)
-    alleles = []
-    while remaining and len(alleles) < ploidy:
-        mode_len, _ = Counter(remaining).most_common(1)[0]
-        members = [x for x in remaining if abs(x - mode_len) <= tol]
-        if len(members) / total < min_allele_frac:
-            break
-        alleles.append(int(round(sum(members) / len(members))))
-        remaining = [x for x in remaining if abs(x - mode_len) > tol]
-    return alleles, tol
-
-
-def classify(seg_len, alleles, period, tol):
-    if not alleles:
-        return "NA", None, float("nan")
-    nearest = min(alleles, key=lambda a: abs(seg_len - a))
-    delta_bp = seg_len - nearest
-    delta_units = delta_bp / period
-    if abs(delta_bp) <= tol:
-        return "germline", nearest, delta_units
-    return ("somatic_expansion" if delta_bp > 0 else "somatic_contraction"), nearest, delta_units
-
-
-# ----------------------------------------------------------------------------
 # Locus driver
 # ----------------------------------------------------------------------------
 def annotate_locus(names, seqs, locus, trf="trf"):
@@ -244,47 +187,3 @@ def annotate_locus(names, seqs, locus, trf="trf"):
                 ))
 
     return rows
-
-
-def anno_msa_main(args):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("msa", help="MSA FASTA file, or a directory of them")
-    ap.add_argument("-o", "--out", default="motif_anno",
-                    help="Output prefix for tsv (%(default)s))")
-    ap.add_argument("--trf", default="trf", help="path to TRF binary (%(default)s)")
-    ap.add_argument("--ploidy", type=int, default=1, help="Germline ploidy (%(default)s)")
-    ap.add_argument("--min-allele-frac", type=float, default=0.15,
-                    help="a length cluster needs this read fraction to count as a germline allele (%(default)s)")
-    ap.add_argument("--min-reads", type=int, default=3,
-                    help="Minimum of donor-tissue-haplotype somatic reads to consider variance present")
-    args = ap.parse_args(args)
-
-    p = Path(args.msa)
-    files = sorted(f for f in p.iterdir() if f.suffix in MSA_EXTS) if p.is_dir() else [p]
-    rows = []
-    for f in tqdm(files):
-        names, seqs = read_fasta(f)
-        locus = Path(f).stem
-        rows += annotate_locus(names, seqs, locus, args)
-
-    df = pd.DataFrame(rows)
-    df.to_csv(f"{args.out}_reads.tsv", sep="\t", index=False)
-    print(f"wrote {len(df)} read-level rows -> {args.out}")
-
-    if df.empty:
-        return
-    # Example queries ---------------------------------------------------------
-    som = df[df.status.str.startswith("somatic")]
-    print("\nSomatic reads per locus/region:")
-    summ = (df.groupby(["locus", "region", "motif"])
-              .agg(n_reads=("read", "size"),
-                   n_somatic=("status", lambda s: s.str.startswith("somatic").sum()))
-              .assign(vaf=lambda x: (x.n_somatic / x.n_reads).round(3)))
-    print(summ[summ.n_somatic > 0].sort_values(by='n_somatic', ascending=False).head(30).to_string())
-
-    alt_somatic = som[['locus', 'read']].sort_values(by=['locus', 'read']).drop_duplicates()['locus'].value_counts()
-    keep = alt_somatic[alt_somatic >= args.min_reads]
-    keep.to_csv(f"{args.out}_passing.tsv", sep='\t')
-
-if __name__ == "__main__":
-    anno_msa_main(sys.argv[1:])

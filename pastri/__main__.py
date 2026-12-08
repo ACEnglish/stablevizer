@@ -8,12 +8,9 @@ from pastri.msa import msa_main
 from pastri.plume import plume_main
 #from pastri.plump import plump_main
 from pastri.origin import origin_main
-from pastri.locus_setup import locus_setup_main
-from pastri.locus_selector import selector_main
 from pastri.ksom.__main__ import main as ksom_main
 from pastri.smahtid import smahtid_main, quick_smahtid_main
 from pastri.scan import scan_main
-from pastri.annotate_tr_seqs import anno_msa_main
 from pastri.motif_caller import motif_caller_main
 from pastri.super_msa import call_main
 
@@ -26,20 +23,24 @@ def flat_version(args):
 
 
 TOOLS = {       
-         "select": selector_main,
          "scan": scan_main,
-         "tr": locus_setup_main,
-         "plume": plume_main,
-         #"plump": plump_main,
-         "origin": origin_main,
-         "msa": msa_main,
-         "anno_msa": anno_msa_main, # Redundant with motif_caller
-         "motif_caller": motif_caller_main,
+         "call": call_main,
          "ksom": ksom_main,
          "smahtid": smahtid_main,
          "qsmahtid": quick_smahtid_main,
-         "call": call_main,
          "version": flat_version,
+         # TODO improve
+         "plume": plume_main, # This should just be a plot
+         #"plump": plump_main, # This should just be a plot
+         "msa": msa_main, # Good for debugging / vis
+
+         # Questionable
+         "origin": origin_main,
+
+         # Deprecated
+         #"select": selector_main,
+         #"tr": locus_setup_main,
+         #"motif_caller": motif_caller_main,
 }
 
 USAGE = f"""\

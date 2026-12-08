@@ -12,58 +12,53 @@ import pandas as pd
 from tqdm import tqdm
 
 from pastri.smahtid import SMaHTid
+# TODO: make_msa and annotate_locus need to be cleaned up
 from pastri.motif_caller import make_msa
 from pastri.annotate_tr_seqs import annotate_locus
 from pastri.scan import bounded_map
 
 _KEY = re.compile(r'(.+?:\d+-\d+)_')
 
-READS_COLS = ['chrom', 'start', 'end',
-              'protocol',
-              'haplotype',
-              'read',
-              'region', 
+READS_COLS = ['chrom', 'start', 'end', 'protocol', 'haplotype', 'read', 'region',
               'tr_len_bp',
               'germline_alleles_bp',
               'is_somatic',
               'period',
               'copy_number',
               'delta_units',
-              'purity',  
+              'purity',
               'motif',
               'motif_rc',
               'cons_start',
               'cons_end',
-]
+              ]
 
-CALLS_COLS =  ['chrom', 'start', 'end', 'protocol', 'haplotype', 'region', 'motif',
-               'instability', 'soma_bp_reads', 'soma_unit_reads', 'coverage', 'vaf',
-               'germ_purity', 'soma_purity', 'germ_mid_bp', 'soma_mid_bp',
-               'germ_mean', 'germ_median', 'germ_min', 'germ_max',
-               'soma_mean', 'soma_median', 'soma_min', 'soma_max']
+CALLS_COLS = ['chrom', 'start', 'end', 'protocol', 'haplotype', 'region',
+              'motif',
+              'type',
+              'instability',
+              'soma_bp_reads',
+              'soma_unit_reads',
+              'coverage',
+              'vaf',
+              'germ_purity',
+              'soma_purity',
+              'germ_mid_bp',
+              'soma_mid_bp',
+              'germ_mean',
+              'germ_median',
+              'germ_min',
+              'germ_max',
+              'soma_mean',
+              'soma_median',
+              'soma_min',
+              'soma_max'
+              ]
 
+#######################
+# Parallel IO Helpers #
+#######################
 
-def parse_args(args):
-    parser = argparse.ArgumentParser(prog="caller", description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("fastas", type=str, nargs='+',
-                        help="Input Fasta Files")
-    parser.add_argument("-o", "--output", type=str, default="output",
-                        help="Output prefix for .reads.tsv and .calls.tsv (%(default)s)")
-    parser.add_argument("-t", "--threads", type=int, default=1,
-                        help="Number of threads (%(default)s)")
-    parser.add_argument("--min-delta", type=int, default=10,
-                        help="Minimum basepair change to mark read as somatic (%(default)s)")
-    parser.add_argument("--min-inst", type=float, default=0.00,
-                        help="Minimum instability score to make unstable call (%(default)s)")
-    parser.add_argument("--min-purity", type=float, default=0.70,
-                        help="Minimum motif purity to consider read a TR (%(default)s)")
-    # Experimental - was slow and made more problems than it fixed
-    # It's possible to find phasing errors in the calls downstream
-    #parser.add_argument("--hap-flip", action='store_true', 
-    #                    help="Allow haplotype assignments to flip (%(default)s)")
-    args = parser.parse_args(args)
-    return args
 
 def _index(fa):
     """region -> [lo, hi] byte span covering all its records (interleaving allowed)."""
@@ -75,15 +70,19 @@ def _index(fa):
             end = off + ln + ((ln - 1) // lb) * (lw - lb) if ln else off
             key = _KEY.match(name).group(1)
             if key in idx:
-                idx[key][1] = end            # .fai is in file order, so hi only grows
+                # .fai is in file order, so hi only grows
+                idx[key][1] = end
             else:
-                idx[key] = [prev_end, end]   # record start = previous record's end
+                # record start = previous record's end
+                idx[key] = [prev_end, end]
             prev_end = end
     return idx
+
 
 def _read(fh, key, lo, hi, chunk):
     """Stream [lo, hi) in chunks, keeping only records of `key`. Assumes LF newlines."""
     pre, out = (key + '_').encode(), []
+
     def take(rec):
         if rec.startswith(pre):
             h, _, s = rec.partition(b'\n')
@@ -102,6 +101,7 @@ def _read(fh, key, lo, hi, chunk):
     take(tail)
     return out
 
+
 def grouped_reads(fastas, chunk=1 << 24):
     """Yield [[fasta1_entries], [fasta2_entries], ...] per chrom:start-end.
     Entries are (header, sequence) tuples; a file lacking the region gives []."""
@@ -113,17 +113,25 @@ def grouped_reads(fastas, chunk=1 << 24):
     keys = sorted(first, key=first.get)      # first file is read ~sequentially
     fhs = [open(f, 'rb', buffering=0) for f in fastas]
     try:
-        with ThreadPoolExecutor(len(fastas)) as ex:  # one in-flight read per file hides NFS latency
+        # one in-flight read per file hides NFS latency
+        with ThreadPoolExecutor(len(fastas)) as ex:
             for k in keys:
                 yield list(ex.map(
-                    lambda a: _read(a[0], k, *a[1][k], chunk) if k in a[1] else [],
+                    lambda a: _read(a[0], k, *a[1][k],
+                                    chunk) if k in a[1] else [],
                     zip(fhs, idxs)))
     finally:
         for fh in fhs:
             fh.close()
 
+#####################
+# Primary Functions #
+#####################
+
+
 def build_proto_hap(samples, sequences, flip=False):
     """
+    Group reads by protocol haplotype into a dictionary that can be msa+trf'd
     """
     region = None
     lookup = defaultdict(list)
@@ -134,127 +142,192 @@ def build_proto_hap(samples, sequences, flip=False):
             if hap == '0' or not s_seq:
                 continue
             lookup[samp.protocol + '_' + hap].append((read_name, s_seq))
-            #all_lengths.append([samp.donor, samp.protocol, int(hap), read_name, len(s_seq), s_seq])
-
-    # Haplotype Correction:
-    """
-    #all_lengths = pd.DataFrame(all_lengths, columns=['donor', 'protocol', 'hap', 'read_name', 'length', 'seq'])
-    #if flip:
-        #all_lengths, _ = perform_clustering(all_lengths,
-                                            min_bandwidth=10,
-                                            germ_vaf=0.80,
-                                            germ_q=0.01,
-                                            logging=False)
-
-    #for _, row in all_lengths.iterrows():
-        #lookup[row['protocol'] + '_' + str(row['hap'])].append((row['read_name'], row['seq']))
-    """
 
     return region, lookup
 
-def run_sequence_tr_caller(samples, sequences, min_delta=10, inst_thresh=0.02):
-    # Groupby protocol hap, and seqs are tuples of (name, fasta)
-    # TR annotations on sequences. Multiple regions per-read is possible
-    motif_annotations = []
+
+def instability_type(df, value_col="delta_units", somatic_col="is_somatic",
+                     pad=0.0, side_frac=0.2, min_obs=5, fallback_range=(-2.0, 2.0)):
+    """
+    Annotate ONE site from its per-observation rows.
+
+    pad            : extra margin (in delta_units) added around the germline range
+    side_frac      : fraction of somatic obs that must fall outside the germline
+                     range on a side for that side to count as a real tail
+    min_obs        : somatic obs needed for a strong call (otherwise "Weak*")
+    fallback_range : (lo, hi) used if the site has no germline observations
+    """
+    vals = df[value_col].to_numpy(dtype=float)
+    soma = df[somatic_col].to_numpy(dtype=bool)
+    germ, som = vals[~soma], vals[soma]
+
+    lo, hi = (germ.min(), germ.max()) if len(germ) > 2 else fallback_range
+    lo, hi = lo - pad, hi + pad
+
+    n_soma = len(som)
+    n_left = int((som < lo).sum())
+    n_right = int((som > hi).sum())
+    f_left = n_left / n_soma if n_soma else 0.0
+    f_right = n_right / n_soma if n_soma else 0.0
+
+    has_left = f_left >= side_frac
+    has_right = f_right >= side_frac
+    enough = n_soma >= min_obs
+
+    if n_left + n_right == 0:
+        return "Stable"
+
+    match (bool(has_left), bool(has_right)):
+        case (False, False):
+            return "WeakStable"
+        case (False, True):
+            return "Expansion" if enough else "WeakExp"
+        case (True, False):
+            return "Contraction" if enough else "WeakCon"
+        case (True, True):
+            return "Balanced" if enough else "WeakUnstable"
+
+
+def instability_caller(samples, sequences, min_delta=10):
+    """
+    Tandem repeat instability caller
+    samples is a list of SMaHTids, sequences are list of (qdpi_read_name, sequence) tuples
+    min_delta minimum bp difference of a read from consensus sequence to for is_somatic
+    """
+    reads = []
     region, lookup = build_proto_hap(samples, sequences)
-    ## Check the distribution of lengths to ensure that a read isn't just
-    ## mis-haplotyped. Do this by calculating the 90/10 boundaries
+    # Check the distribution of lengths to ensure that a read isn't just
+    # mis-haplotyped. Do this by calculating the 90/10 boundaries
+
     for proto_hap, seqs in lookup.items():
-        # Shouldn't happend, but just in case there's no reads
         if not seqs:
             continue
         names, msa = make_msa(seqs)
-        motif_annotations += annotate_locus(names, msa, proto_hap, min_allele_frac=0.01)
-    motif_annotations = pd.DataFrame(motif_annotations)
-    # Sometimes, no sequences become annotated
-    # I feel like this should be tracked for debugging
-    if motif_annotations.empty:
+        reads += annotate_locus(names, msa, proto_hap)
+
+    reads = pd.DataFrame(reads)
+    if reads.empty:
         return None, None
+    # if reads['motif'].isna().all() ??
 
-    motif_annotations.drop(columns=['status'], inplace=True)
-    motif_annotations['is_somatic'] = (
-        (motif_annotations['tr_len_bp'] - motif_annotations['germline_alleles_bp']).abs()
-        >= min_delta
-    )
+    reads['is_somatic'] = (reads['tr_len_bp'] -
+                           reads['germline_alleles_bp']).abs() >= min_delta
+
     chrom, start, end = re.split(':|-', region)
-    motif_annotations.insert(0, 'chrom', chrom)
-    motif_annotations.insert(1, 'start', start)
-    motif_annotations.insert(2, 'end', end)
-    ph = motif_annotations['locus'].str.split('_', expand=True)
-    motif_annotations.insert(3, 'protocol', ph[0])
-    motif_annotations.insert(4, 'haplotype', ph[1])
-    motif_annotations.drop(columns=['locus'], inplace=True)
+    reads.insert(0, 'chrom', chrom)
+    reads.insert(1, 'start', start)
+    reads.insert(2, 'end', end)
 
-    results = instability_caller(motif_annotations)
+    ph = reads['locus'].str.split('_', expand=True)
+    reads.insert(3, 'protocol', ph[0])
+    reads.insert(4, 'haplotype', ph[1])
+    reads.drop(columns=['locus'], inplace=True)
 
-    return motif_annotations, results
+    # Make Calls
+    weighted = reads.assign(
+        _w=(reads["purity"] * reads["delta_units"].abs()),
+        germline_unit=lambda df: df["delta_units"].where(~df["is_somatic"]),
+        somatic_unit=lambda df: df["delta_units"].where(df["is_somatic"]),
+        somatic_bp=lambda df: df["tr_len_bp"].where(~df["is_somatic"]),
+    )
+    group_cols = ["TRID", "Sample", "Allele", "region", "motif"]
+    stats = ["mean", "median", "min", "max"]
 
-def instability_caller(motifs):
-    if motifs.empty:
-        return None
+    group = weighted.groupby(group_cols, as_index=False)
 
-    def summarize(state, values):
-        # Quick length summary
-        def subdo(arr):
-            if arr.empty:
-                return [np.nan] * 4
-            return [arr.mean().round(1), arr.median().round(1), arr.min().round(1), arr.max().round(1)]
-        return subdo(values[state]) + subdo(values[~state])
-    
-    rows = []
-    cols = ['chrom', 'start', 'end', 'protocol', 'haplotype', 'region', 'motif']
-    for loc, sub in motifs.groupby(cols):
-        m_pur = sub.groupby(['is_somatic'])['purity'].mean().reindex([True, False]).round(4)
-        inst_score = ((sub['purity'] * sub['delta_units'].abs()).sum() / len(sub)).round(4)
+    calls = (
+        group
+        .agg(
+            instability=("_w", "mean"),
+            soma_bp_reads=("is_somatic", "sum"),
+            # size includes nan, count wouldn't
+            coverage=("is_somatic", "size"),
+            germline_bp_median=("tr_len_bp", "median"),
+            soma_bp_median=("somatic_bp", "median"),
+            **{f"germ_{s}": ("germline_unit", s) for s in stats},
+            **{f"soma_{s}": ("somatic_unit", s) for s in stats},
 
-        rows.append([*loc,
-                    inst_score,
-                    sub['is_somatic'].sum(),
-                    (sub['delta_units'].abs() >= 1).sum(),
-                    len(sub),
-                    m_pur.loc[False],
-                    m_pur.loc[True],
-                    sub[~sub['is_somatic']]['tr_len_bp'].median(),
-                    sub[sub['is_somatic']]['tr_len_bp'].median(),
-                    *summarize(~sub['is_somatic'], sub['delta_units'])
-        ])
+        )
+        .round({
+            "instability": 4,
+            "germline_bp_median": 1,
+            "somatic_bp_median": 1,
+            **{f"germ_{s}": 1 for s in stats},
+            **{f"soma_{s}": 1 for s in stats},
+        })
+    )
 
-    motif_result = pd.DataFrame(rows, columns=cols + ['instability', 'soma_bp_reads', 'soma_unit_reads', 'coverage',
-                                                      'germ_purity', 'soma_purity', 'germ_mid_bp', 'soma_mid_bp',
-                                                      'germ_mean', 'germ_median', 'germ_min', 'germ_max',
-                                                      'soma_mean', 'soma_median', 'soma_min', 'soma_max'])
-    motif_result['vaf'] = (motif_result['soma_unit_reads'] / motif_result['coverage']).round(4)
-    
-    return motif_result
+    inst_types = (
+        weighted.groupby(group_cols)
+        .apply(instability_type, include_groups=False)
+        .reset_index(name="type")
+    )
+
+    calls = calls.merge(inst_types, on=group_cols, how="left")
+    calls['vaf'] = (cals['soma_bp_reads'] / calls['coverage']).round(4)
+
+    return reads, calls
+
+
+#############
+# UI / Main #
+#############
+def parse_args(args):
+    """
+    Parse CLI arguments
+    TODO: There are more params that could be set-able.. find them and put them here
+
+    Found them. Pretty much all the instability_type parameters
+                     pad=0.0, side_frac=0.2, min_obs=5, fallback_range=(-2.0, 2.0)):
+    """
+    parser = argparse.ArgumentParser(prog="call", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("fastas", type=str, nargs='+',
+                        help="Input Fasta Files")
+    parser.add_argument("-o", "--output", type=str, default="output",
+                        help="Output prefix for .reads.tsv and .calls.tsv (%(default)s)")
+    parser.add_argument("-t", "--threads", type=int, default=1,
+                        help="Number of threads (%(default)s)")
+    parser.add_argument("--min-delta", type=int, default=10,
+                        help="Minimum basepair change to mark read as somatic (%(default)s)")
+    args = parser.parse_args(args)
+    return args
 
 
 def call_main(args):
+    """
+    Tool main entry point
+    """
     args = parse_args(args)
     samples = [SMaHTid.from_re(os.path.basename(_)) for _ in args.fastas]
 
     reads_out = open(f'{args.output}.reads.tsv', 'w')
-    reads_out.write('#' + '\t'.join(READS_COLS) + '\n') # Comment header to allow bedtools use
+    # Comment header to allow bedtools use
+    reads_out.write('#' + '\t'.join(READS_COLS) + '\n')
     calls_out = open(f'{args.output}.calls.tsv', 'w')
-    calls_out.write('#' + '\t'.join(CALLS_COLS) + '\n') # Comment header to allow bedtools use
-    
-    m_caller = partial(run_sequence_tr_caller,
-                        min_delta=args.min_delta,
-                        inst_thresh=args.min_inst)
+    # Comment header to allow bedtools use
+    calls_out.write('#' + '\t'.join(CALLS_COLS) + '\n')
+
+    m_caller = partial(instability_caller,
+                       min_delta=args.min_delta)
     with ProcessPoolExecutor(max_workers=args.threads) as executor:
         tasks = (
             (samples, sequences) for sequences in grouped_reads(args.fastas)
         )
 
-        results = bounded_map(executor, m_caller, tasks, max_pending=args.threads * 4)
+        results = bounded_map(executor, m_caller, tasks,
+                              max_pending=args.threads * 4)
         for reads, calls in tqdm(results):
             if reads is not None:
-                reads.reindex(columns=READS_COLS).to_csv(reads_out, sep='\t', index=False, header=False, na_rep='.')
+                reads.reindex(columns=READS_COLS).to_csv(
+                    reads_out, sep='\t', index=False, header=False, na_rep='.')
             if calls is not None:
-                calls.reindex(columns=CALLS_COLS).to_csv(calls_out, sep='\t', index=False, header=False, na_rep='.')
+                calls.reindex(columns=CALLS_COLS).to_csv(
+                    calls_out, sep='\t', index=False, header=False, na_rep='.')
 
     reads_out.close()
     calls_out.close()
 
+
 if __name__ == '__main__':
     call_main(sys.argv[1:])
-    
