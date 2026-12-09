@@ -24,10 +24,10 @@ TOOLS = {
          "ksom": ksom_main,
          "smahtid": smahtid_main,
          "qsmahtid": quick_smahtid_main,
+         "msa": msa_main, # Good for debugging / vis
          "version": flat_version,
 
          # TODO improve
-         "msa": msa_main, # Good for debugging / vis
          #"plume": plume_main, # This should just be a plot
          #"plump": plump_main, # This should just be a plot
 
@@ -37,10 +37,6 @@ TOOLS = {
             
          # Questionable
          #"origin": origin_main,
-
-         # Deprecated
-         #"select": selector_main,
-         #"tr": locus_setup_main,
 }
 
 USAGE = f"""\

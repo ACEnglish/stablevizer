@@ -28,13 +28,16 @@ def parse_args(args):
     """
     parser = argparse.ArgumentParser(prog="msa", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("-f", "--fasta", default=None,
-                        help="Fasta file of reads")
+    parser.add_argument("fastas", nargs="+",
+                        help="Fasta files of reads")
+    parser.add_argument("-r", "--region", required=True,
+                        help="chrom:start-end region to analyze")
     parser.add_argument("--save-fasta", action="store_true",
-                        help="Save a plain fasta file")
+                        help="Save a plain fasta file of subset reads")
     parser.add_argument("-o", "--output", required=True,
                         help="Output prefix")
-    filtsg = parser.add_argument_group("Fasta Subsetting Arguments")
+
+    filtsg = parser.add_argument_group("Sample Subsetting Arguments")
     filtsg.add_argument("-d", "--donor", default=None, type=str,
                         help="Subset to donor(s). comma-separated")
     filtsg.add_argument("-p", "--protocol", default=None, type=str,
@@ -53,6 +56,7 @@ def parse_args(args):
                         help="Don't separate by tissue")
     consog.add_argument("-c", "--cross-haplotype", action="store_true",
                         help="Don't separate by haplotype")
+    # Write consensus
 
     args = parser.parse_args(args)
     
@@ -84,18 +88,27 @@ def subset_exclude(mid, hap, args):
 def msa_main(args):
     args = parse_args(args)
     
-    fasta = pysam.FastaFile(args.fasta)
     table = []
-    for i in fasta.references:
-        sample, region, hap, rname = i.split('_', maxsplit=3)
-        sample = SMaHTid.from_re(i)
-        if subset_exclude(sample, hap, args):
-            continue
-        if hap == '0' and not args.allow_unphased:
-            continue
-        table.append([sample, region, int(hap), rname, i])
+    for fa in args.fastas:
+        if not os.path.exists(fa + '.fai'):
+            print("Missing fasta index", file=sys.stderr)
+            sys.exit(1)
 
-    table = pd.DataFrame(table, columns=['sample', 'region', 'hap', 'rname', 'entry'])
+        fasta = pysam.FastaFile(fa)
+        fasta_idx = pd.read_csv(fa + '.fai', sep='\t', usecols=[0], names=['name'])
+        fasta_idx = fasta_idx[fasta_idx['name'].str.startswith(args.region)]
+        sample = SMaHTid.from_re(fa)
+
+        for i in fasta_idx['name']:
+            region, hap, rname = i.split('_', maxsplit=2)
+            if subset_exclude(sample, hap, args):
+                continue
+            if hap == '0' and not args.allow_unphased:
+                continue
+            seq = fasta.fetch(i)
+            table.append([sample, region, int(hap), rname, i, seq])
+
+    table = pd.DataFrame(table, columns=['sample', 'region', 'hap', 'rname', 'entry', 'seq'])
     table['donor'] = table['sample'].apply(lambda x: x.donor)
     table['protocol'] = table['sample'].apply(lambda x: x.protocol)
 
@@ -114,9 +127,7 @@ def msa_main(args):
         if args.cross_haplotype:
             values.insert(2, 'all')
 
-        all_seqs = []
-        for e_name in sub['entry']:
-            all_seqs.append((e_name, fasta.fetch(e_name)))
+        all_seqs = list(sub[['entry', 'seq']].itertuples(index=False, name=None))
 
         all_seqs = sorted(all_seqs, reverse=True, key=lambda x: len(x[1]))
         all_names, all_seqs = map(list, zip(*all_seqs))
@@ -127,7 +138,14 @@ def msa_main(args):
             fa_out = open(f'{args.output}_{values[0]}_{values[1]}_{values[2]}.fasta', 'w')
 
         with open(f'{args.output}_{values[0]}_{values[1]}_{values[2]}.msa', 'w') as fout:
-            for name, msa in zip(all_names, aln_result.msa_seq):
+            # Write cross_haplotype sorted by haplotype
+            if args.cross_haplotype:
+                m_iter = sorted(zip(all_names, aln_result.msa_seq), key=lambda x: x[0].split('_')[1])
+            else:
+                # Otherwise, keep the length based sorting
+                m_iter = zip(all_names, aln_result.msa_seq)
+
+            for name, msa in m_iter:
                 print(f'>{name}\n{msa}', file=fout)
                 if args.save_fasta:
                     print(f">{name}\n{msa.replace('-','')}", file=fa_out)
