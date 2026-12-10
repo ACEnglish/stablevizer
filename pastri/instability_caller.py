@@ -57,7 +57,7 @@ CALLS_COLS = ['chrom', 'start', 'end', 'protocol', 'haplotype', 'region',
 #######################
 
 
-def _index(fa):
+def _index(fa, subset=None):
     """region -> [lo, hi] byte span covering all its records (interleaving allowed)."""
     idx, prev_end = {}, 0
     with open(fa + '.fai') as f:
@@ -66,6 +66,8 @@ def _index(fa):
             ln, off, lb, lw = int(ln), int(off), int(lb), int(lw)
             end = off + ln + ((ln - 1) // lb) * (lw - lb) if ln else off
             key = _KEY.match(name).group(1)
+            if subset and key not in subset:
+                continue
             if key in idx:
                 # .fai is in file order, so hi only grows
                 idx[key][1] = end
@@ -99,10 +101,10 @@ def _read(fh, key, lo, hi, chunk):
     return out
 
 
-def grouped_reads(fastas, chunk=1 << 24):
+def grouped_reads(fastas, chunk=1 << 24, subset=None):
     """Yield [[fasta1_entries], [fasta2_entries], ...] per chrom:start-end.
     Entries are (header, sequence) tuples; a file lacking the region gives []."""
-    idxs = [_index(f) for f in fastas]
+    idxs = [_index(f, subset) for f in fastas]
     first = {}
     for fi, ix in enumerate(idxs):
         for k, (lo, _) in ix.items():
@@ -134,7 +136,7 @@ def make_msa(reads):
     aln_result = aligner.msa(all_seqs, False, True)
     return all_names, aln_result.msa_seq
 
-def build_proto_hap(samples, sequences, flip=False):
+def build_proto_hap(samples, sequences, dust=False):
     """
     Group reads by protocol haplotype into a dictionary that can be msa+trf'd
     """
@@ -146,6 +148,8 @@ def build_proto_hap(samples, sequences, flip=False):
             region, hap, read_name = s_name.split('_', maxsplit=2)
             if hap == '0' or not s_seq:
                 continue
+            if dust:
+                s_seq = re.sub(rf"([ACGTN])\1{{{dust},}}", "", s_seq, flags=re.IGNORECASE)
             lookup[samp.protocol + '_' + hap].append((read_name, s_seq))
 
     return region, lookup
@@ -193,14 +197,14 @@ def instability_type(df, value_col="delta_units", somatic_col="is_somatic",
             return "Balanced" if enough else "WeakUnstable"
 
 
-def instability_caller(samples, sequences, min_delta=10):
+def instability_caller(samples, sequences, min_delta=10, dust=0):
     """
     Tandem repeat instability caller
     samples is a list of SMaHTids, sequences are list of (qdpi_read_name, sequence) tuples
     min_delta minimum bp difference of a read from consensus sequence to for is_somatic
     """
     reads = []
-    region, lookup = build_proto_hap(samples, sequences)
+    region, lookup = build_proto_hap(samples, sequences, dust)
     # Check the distribution of lengths to ensure that a read isn't just
     # mis-haplotyped. Do this by calculating the 90/10 boundaries
 
@@ -299,8 +303,12 @@ def parse_args(args):
                         help="Output prefix for .reads.tsv and .calls.tsv (%(default)s)")
     parser.add_argument("-t", "--threads", type=int, default=1,
                         help="Number of threads (%(default)s)")
+    parser.add_argument("-r", "--regions", type=str, default=None,
+                        help="Subset of regions to analyze (bed)")
     parser.add_argument("--min-delta", type=int, default=10,
                         help="Minimum basepair change to mark read as somatic (%(default)s)")
+    parser.add_argument("--dust", type=int, default=0,
+                        help="Hard mask homopolymer stretchs of at least N (0=off)")
     args = parser.parse_args(args)
     return args
 
@@ -313,7 +321,7 @@ def call_main(args):
 
     # Ensure all fasta files are indexed
     pass_check = True
-    for i in args.fasta:
+    for i in args.fastas:
         if not os.path.exists(f"{i}.fai"):
             print("Missing index on {i}", file=sys.stderr)
             pass_check = False
@@ -332,10 +340,18 @@ def call_main(args):
     calls_out.write('#' + '\t'.join(CALLS_COLS) + '\n')
 
     m_caller = partial(instability_caller,
-                       min_delta=args.min_delta)
+                       min_delta=args.min_delta,
+                       dust=args.dust)
+    if args.regions:
+        m_reg = []
+        with open(args.regions, 'r') as fh:
+            for i in fh:
+                m_reg.append("%s:%s-%s" % i.strip().split('\t'))
+        args.regions = m_reg
+
     with ProcessPoolExecutor(max_workers=args.threads) as executor:
         tasks = (
-            (samples, sequences) for sequences in grouped_reads(args.fastas)
+            (samples, sequences) for sequences in grouped_reads(args.fastas, subset=args.regions)
         )
 
         results = bounded_map(executor, m_caller, tasks,

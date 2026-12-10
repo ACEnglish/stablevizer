@@ -12,6 +12,7 @@ And allow `--consensus` mode to write output.consensus.fa
 And encourage alv for visualizing (I might want to hook over that so that the less -SR or whatever is possible
 """
 import os
+import re
 import sys
 import argparse
 
@@ -58,8 +59,8 @@ def parse_args(args):
     consog.add_argument("-c", "--cross-haplotype", action="store_true",
                         help="Don't separate by haplotype")
     experg = parser.add_argument_group("Experimental")
-    experg.add_argument("--dust", action="store_true",
-                        help="Hard mask and remove sdust low complexity sequence")
+    experg.add_argument("--dust", type=int, default=0,
+                        help="Hard mask homopolymer stretchs of at least N (0=off)")
     experg.add_argument("--cons", action="store_true",
                         help="Write consensus sequence as first entry in msa")
     # Write consensus
@@ -75,11 +76,11 @@ def parse_args(args):
 
     return args
 
-def hard_dust(seq):
+def hard_dust(seq, amt=1):
     """
     Remove low-complexity sequence
     """
-    return pydustmasker.DustMasker(seq).mas(hard=True).replace('N', '')
+    return re.sub(rf"([ACGTN])\1{{{amt},}}", "", seq, flags=re.IGNORECASE)
 
 def subset_exclude(mid, hap, args):
     """
@@ -119,7 +120,7 @@ def msa_main(args):
                 continue
             seq = fasta.fetch(i)
             if args.dust:
-                seq = hard_dust(seq)
+                seq = hard_dust(seq, args.dust)
             table.append([sample, region, int(hap), rname, i, seq])
 
     table = pd.DataFrame(table, columns=['sample', 'region', 'hap', 'rname', 'entry', 'seq'])
@@ -161,7 +162,7 @@ def msa_main(args):
 
             if args.cons:
                 m_iter = list(m_iter)
-                cons, _ = msa_consensus([_[1] for _ in m_iter])
+                _, _, cons = msa_consensus([_[1] for _ in m_iter], with_full=True)
                 print(f'>consensus\n{cons}', file=fout)
 
             for name, msa in m_iter:

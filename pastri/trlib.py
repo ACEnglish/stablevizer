@@ -37,18 +37,23 @@ from pathlib import Path
 # IO / MSA helpers
 # ----------------------------------------------------------------------------
 
-def msa_consensus(seqs, gap="-"):
+def msa_consensus(seqs, gap="-", with_full=False):
     """Majority consensus. Columns where gaps are >50% are dropped.
     Returns (consensus_str, col_of_cons) where col_of_cons[i] = MSA column of consensus base i."""
     n = len(seqs)
     cons, cols = [], []
+    full = []
     for c in range(len(seqs[0])):
         counts = Counter(s[c] for s in seqs)
+        if with_full:
+            full.append(counts.most_common(1)[0][0])
         if counts.get(gap, 0) > n / 2:
             continue
         counts.pop(gap, None)
         cons.append(counts.most_common(1)[0][0])
         cols.append(c)
+    if with_full:
+        return "".join(cons), cols, "".join(full)
     return "".join(cons), cols
 
 
