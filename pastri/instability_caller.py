@@ -346,7 +346,7 @@ def call_main(args):
         m_reg = []
         with open(args.regions, 'r') as fh:
             for i in fh:
-                m_reg.append("%s:%s-%s" % i.strip().split('\t'))
+                m_reg.append("%s:%s-%s" % tuple(i.strip().split('\t')))
         args.regions = m_reg
 
     with ProcessPoolExecutor(max_workers=args.threads) as executor:
