@@ -254,7 +254,6 @@ def instability_caller(samples, sequences, min_delta=10):
             soma_mid_bp=("somatic_bp", "median"),
             **{f"germ_{s}": ("germline_unit", s) for s in stats},
             **{f"soma_{s}": ("somatic_unit", s) for s in stats},
-
         )
         .round({
             "instability": 4,
@@ -275,7 +274,6 @@ def instability_caller(samples, sequences, min_delta=10):
         .reset_index(name="type")
     )
 
-    # germ_purity    soma_purity    germ_mid_bp    soma_mid_bp
     calls = calls.merge(inst_types, on=group_cols, how="left")
     calls['vaf'] = (calls['soma_bp_reads'] / calls['coverage']).round(4)
 
@@ -312,6 +310,17 @@ def call_main(args):
     Tool main entry point
     """
     args = parse_args(args)
+
+    # Ensure all fasta files are indexed
+    pass_check = True
+    for i in args.fasta:
+        if not os.path.exists(f"{i}.fai"):
+            print("Missing index on {i}", file=sys.stderr)
+            pass_check = False
+    if not pass_check:
+        print("Run `samtools faidx <fasta_files>`", file=sys.stderr)
+        sys.exit(1)
+
     print("starting", file=sys.stderr)
     samples = [SMaHTid.from_re(os.path.basename(_)) for _ in args.fastas]
 
