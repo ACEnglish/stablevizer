@@ -17,10 +17,11 @@ import argparse
 
 import pysam
 import pyabpoa
+import pydustmasker
 import pandas as pd
-
 from tqdm import tqdm
 from pastri import SMaHTid
+from pastri.trlib import msa_consensus
 
 def parse_args(args):
     """
@@ -56,6 +57,11 @@ def parse_args(args):
                         help="Don't separate by tissue")
     consog.add_argument("-c", "--cross-haplotype", action="store_true",
                         help="Don't separate by haplotype")
+    experg = parser.add_argument_group("Experimental")
+    experg.add_argument("--dust", action="store_true",
+                        help="Hard mask and remove sdust low complexity sequence")
+    experg.add_argument("--cons", action="store_true",
+                        help="Write consensus sequence as first entry in msa")
     # Write consensus
 
     args = parser.parse_args(args)
@@ -68,6 +74,12 @@ def parse_args(args):
     args.platform = args.platform if not args.platform else args.platform.split(',')
 
     return args
+
+def hard_dust(seq):
+    """
+    Remove low-complexity sequence
+    """
+    return pydustmasker.DustMasker(seq).mas(hard=True).replace('N', '')
 
 def subset_exclude(mid, hap, args):
     """
@@ -106,6 +118,8 @@ def msa_main(args):
             if hap == '0' and not args.allow_unphased:
                 continue
             seq = fasta.fetch(i)
+            if args.dust:
+                seq = hard_dust(seq)
             table.append([sample, region, int(hap), rname, i, seq])
 
     table = pd.DataFrame(table, columns=['sample', 'region', 'hap', 'rname', 'entry', 'seq'])
@@ -144,6 +158,11 @@ def msa_main(args):
             else:
                 # Otherwise, keep the length based sorting
                 m_iter = zip(all_names, aln_result.msa_seq)
+
+            if args.cons:
+                m_iter = list(m_iter)
+                cons, _ = msa_consensus([_[1] for _ in m_iter])
+                print(f'>consensus\n{cons}', file=fout)
 
             for name, msa in m_iter:
                 print(f'>{name}\n{msa}', file=fout)
