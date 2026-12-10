@@ -80,8 +80,8 @@ samtools view --region-file <(echo -e "${chrom}\t${up_pos}\t${dn_pos}") \
 awk 'NR%4==1 {printf(">%s\n", substr($0,2))} NR%4==2 {print}' ${output}.reads.fq > ${output}.reads.fa
 
 # Extract Flanks
-samtools faidx $ref ${chrom}:${up_pos}-${start_pos} | sed 's/>.*/>region1/' > ${output}.up_flank.fa
-samtools faidx $ref ${chrom}:${end_pos}-${dn_pos} | sed 's/>.*/>region1/' > ${output}.dn_flank.fa
+samtools faidx $ref ${chrom}:${up_pos}-${start_pos} | sed "s/>.*/>${chrom}:${start_pos}-${end_pos}/" > ${output}.up_flank.fa
+samtools faidx $ref ${chrom}:${end_pos}-${dn_pos} | sed "s/>.*/>${chrom}:${start_pos}-${end_pos}/" > ${output}.dn_flank.fa
 
 # Manually rename the flank fasta regions to the same name
 minimap2 -x map-ont -c -k11 -w3 -n2 -m25 -s25 -p 0.5 -N 50 ${output}.up_flank.fa ${output}.reads.fa > ${output}.up_flank.paf

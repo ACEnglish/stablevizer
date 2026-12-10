@@ -11,6 +11,8 @@ SMHTIDRE = re.compile(pattern)
 ############
 
 PROTOCOLS = {
+    "X": {"tissue": "Unassigned", "preservation": "Unassigned", "layer": "Unassigned",
+           "tissue_abv": "Unassigned", "DedupKey": "Unassigned", "color": "#FFFFFF"},
     "3A": {"tissue": "Whole blood", "preservation": "Snap Frozen", "layer": "Clinically_accessible",
            "tissue_abv": "BLOO", "DedupKey": "D01", "color": "#FF382E"},
     "3B": {"tissue": "Buccal Swab", "preservation": "Fresh", "layer": "Clinically_accessible",
@@ -111,6 +113,7 @@ DEDUP_LOOKUP = {
     'D13': {'tissue': 'Skin', 'tissue_abv': 'SKI'},
     'D14': {'tissue': 'Muscle', 'tissue_abv': 'MUS'},
     'D15': {'tissue': 'Brain', 'tissue_abv': 'BRA'},
+    'Unassigned': {'tissue': 'Unassigned', 'tissue_abc':'Unassigned', 'tissue_abv':'Unassigned'},
 }
 
 LAYER_SHORT = {
@@ -120,6 +123,7 @@ LAYER_SHORT = {
     'Endoderm': 'Endo',
     'Germinal': 'Germ',
     'Mesoderm': 'Meso',
+    'Unassigned': 'Unassigned',
 }
 
 PLATCODES = {
