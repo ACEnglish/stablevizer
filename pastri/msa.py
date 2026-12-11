@@ -134,7 +134,18 @@ def msa_main(args):
     if not args.cross_haplotype:
         m_group.append('hap')
 
-    aligner = pyabpoa.msa_aligner()
+    #aligner = pyabpoa.msa_aligner()
+    aligner = aligner = pa.msa_aligner(
+        False, True,
+        aln_mode='g',      # -m 0: Global alignment (requires unique flanking bases)
+        match=2,           # -M 2: Match score
+        mismatch=4,        # -X 4: Mismatch penalty
+        gap_open1=4,       # -O 4,24: First gap open penalty (small indels)
+        gap_ext1=2,        # -E 2,1: First gap extension penalty
+        gap_open2=24,      # -O 4,24: Second gap open penalty (large motif indels)
+        gap_ext2=1,        # -E 2,1: Second gap extension penalty
+    )
+
     for values, sub in tqdm(table.groupby(m_group)):
         values = list(values)
         if args.cross_tissue:

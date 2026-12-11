@@ -132,7 +132,19 @@ def make_msa(reads):
     """
     all_seqs = sorted(reads, reverse=True, key=lambda x: len(x[1]))
     all_names, all_seqs = map(list, zip(*all_seqs))
-    aligner = pyabpoa.msa_aligner()
+    #aligner = pyabpoa.msa_aligner()
+    aligner = aligner = pa.msa_aligner(
+        False, True,
+        aln_mode='g',      # -m 0: Global alignment (requires unique flanking bases)
+        match=2,           # -M 2: Match score
+        mismatch=4,        # -X 4: Mismatch penalty
+        gap_open1=4,       # -O 4,24: First gap open penalty (small indels)
+        gap_ext1=2,        # -E 2,1: First gap extension penalty
+        gap_open2=24,      # -O 4,24: Second gap open penalty (large motif indels)
+        gap_ext2=1,        # -E 2,1: Second gap extension penalty
+        extra_b=-1,        # -b -1: Disable adaptive banding (or use e.g. extra_b=500, extra_f=0.1 for >10kb)
+        cons_algrm='HB'    # Heaviest bundling consensus
+    )
     aln_result = aligner.msa(all_seqs, False, True)
     return all_names, aln_result.msa_seq
 

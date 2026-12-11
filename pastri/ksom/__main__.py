@@ -18,7 +18,7 @@ def main(args):
     Main
     """
     desc = "Kmer based SOM scripts\nAvailable commands:\n\t" + "\n\t".join(CMDS)
-    parser = argparse.ArgumentParser(prog="svpipe", description=desc,
+    parser = argparse.ArgumentParser(prog="ksom", description=desc,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", metavar="CMD", choices=CMDS, type=str,
                         help="Command to run")
