@@ -135,8 +135,7 @@ def msa_main(args):
         m_group.append('hap')
 
     #aligner = pyabpoa.msa_aligner()
-    aligner = aligner = pa.msa_aligner(
-        False, True,
+    aligner = pyabpoa.msa_aligner(
         aln_mode='g',      # -m 0: Global alignment (requires unique flanking bases)
         match=2,           # -M 2: Match score
         mismatch=4,        # -X 4: Mismatch penalty
@@ -144,6 +143,7 @@ def msa_main(args):
         gap_ext1=2,        # -E 2,1: First gap extension penalty
         gap_open2=24,      # -O 4,24: Second gap open penalty (large motif indels)
         gap_ext2=1,        # -E 2,1: Second gap extension penalty
+        extra_b=-1,        # -b -1: Disable adaptive banding (or use e.g. extra_b=500, extra_f=0.1 for >10kb)
     )
 
     for values, sub in tqdm(table.groupby(m_group)):
