@@ -109,7 +109,7 @@ def msa_main(args):
 
         fasta = pysam.FastaFile(fa)
         fasta_idx = pd.read_csv(fa + '.fai', sep='\t', usecols=[0], names=['name'])
-        fasta_idx = fasta_idx[fasta_idx['name'].str.startswith(args.region)]
+        fasta_idx = fasta_idx[fasta_idx['name'].str.startswith(args.region + '_')]
         sample = SMaHTid.from_re(fa)
 
         for i in fasta_idx['name']:
@@ -134,7 +134,8 @@ def msa_main(args):
     if not args.cross_haplotype:
         m_group.append('hap')
 
-    #aligner = pyabpoa.msa_aligner()
+    aligner = pyabpoa.msa_aligner()
+    """
     aligner = pyabpoa.msa_aligner(
         aln_mode='g',      # -m 0: Global alignment (requires unique flanking bases)
         match=2,           # -M 2: Match score
@@ -145,6 +146,7 @@ def msa_main(args):
         gap_ext2=1,        # -E 2,1: Second gap extension penalty
         extra_b=-1,        # -b -1: Disable adaptive banding (or use e.g. extra_b=500, extra_f=0.1 for >10kb)
     )
+    """
 
     for values, sub in tqdm(table.groupby(m_group)):
         values = list(values)
