@@ -22,7 +22,7 @@ EOF
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 forced="" ; regions="" ; extra=() ; list="" ; ref="" ; out="/dev/stdout" ; threads=1
-while getopts "r:x:ch" opt; do
+while getopts "b:f:o:r:t:x:ch" opt; do
     case $opt in
         r) regions=$OPTARG ;;
         x) forced=$OPTARG ;;
@@ -38,8 +38,8 @@ done
 for tool in samtools minimap2; do
     command -v "$tool" >/dev/null || die "$tool not found in PATH"
 done
-[[ -r $list ]] || die "cannot read $list"
-[[ -r $ref ]]  || die "cannot read $ref"
+[[ -r $list ]] || die "cannot read bam list $list"
+[[ -r $ref ]]  || die "cannot read ref fasta $ref"
 [[ $threads =~ ^[1-9][0-9]*$ ]] || die "threads must be a positive integer"
 
 tmpdir=$(mktemp -d "$out.tmp.XXXXXX")
