@@ -38,10 +38,11 @@ CALLS_COLS = ['chrom', 'start', 'end', 'protocol', 'haplotype', 'region',
               'soma_bp_reads',
               'coverage',
               'vaf',
+              'PEI',
               'germ_purity',
               'soma_purity',
-              'germ_mid_bp',
-              'soma_mid_bp',
+              'germ_med_bp',
+              'soma_med_bp',
               'germ_mean',
               'germ_median',
               'germ_min',
@@ -242,19 +243,19 @@ def instability_caller(samples, sequences, min_delta=10, dust=0):
     weighted = reads.assign(
         _w=(reads["purity"] * reads["delta_units"].abs()),
 
-        germline_unit=lambda df: df["delta_units"].where(~df["is_somatic"]),
-        somatic_unit=lambda df: df["delta_units"].where(df["is_somatic"]),
+        germ_unit=lambda df: df["delta_units"].where(~df["is_somatic"]),
+        soma_unit=lambda df: df["delta_units"].where(df["is_somatic"]),
 
-        germline_bp=lambda df: df["tr_len_bp"].where(~df["is_somatic"]),
-        somatic_bp=lambda df: df["tr_len_bp"].where(df["is_somatic"]),
+        germ_bp=lambda df: df["tr_len_bp"].where(~df["is_somatic"]),
+        soma_bp=lambda df: df["tr_len_bp"].where(df["is_somatic"]),
 
-        germline_purity=lambda df: df["purity"].where(~df["is_somatic"]),
-        somatic_purity=lambda df: df["purity"].where(df["is_somatic"]),
+        germ_purity=lambda df: df["purity"].where(~df["is_somatic"]),
+        soma_purity=lambda df: df["purity"].where(df["is_somatic"]),
     )
 
     group_cols = ["chrom", "start", "end", "protocol", "haplotype", "region", "motif"]
     stats = ["mean", "median", "min", "max"]
-    group = weighted.groupby(group_cols, as_index=False)
+    group = weighted.groupby(group_cols)
 
     calls = (group
         .agg(
@@ -262,35 +263,57 @@ def instability_caller(samples, sequences, min_delta=10, dust=0):
             soma_bp_reads=("is_somatic", "sum"),
             # size includes nan, count wouldn't
             coverage=("is_somatic", "size"),
-            germline_bp_median=("tr_len_bp", "median"),
-            soma_bp_median=("somatic_bp", "median"),
-            germ_purity=("germline_purity", "mean"),
-            soma_purity=("somatic_purity", "mean"),
-            germ_mid_bp=("germline_bp", "median"),
-            soma_mid_bp=("somatic_bp", "median"),
-            **{f"germ_{s}": ("germline_unit", s) for s in stats},
-            **{f"soma_{s}": ("somatic_unit", s) for s in stats},
+            germ_bp_med=("tr_len_bp", "median"),
+            soma_bp_medn=("soma_bp", "median"),
+            germ_purity=("germ_purity", "mean"),
+            soma_purity=("soma_purity", "mean"),
+            germ_med_bp=("germ_bp", "median"),
+            soma_med_bp=("soma_bp", "median"),
+            **{f"germ_{s}": ("germ_unit", s) for s in stats},
+            **{f"soma_{s}": ("soma_unit", s) for s in stats},
         )
         .round({
             "instability": 4,
-            "germline_bp_median": 1,
-            "somatic_bp_median": 1,
+            "germ_bp_median": 1,
+            "soma_bp_median": 1,
             "germ_purity": 4,
             "soma_purity": 4,
-            "germ_mid_bp": 1,
-            "soma_mid_bp": 1,
+            "germ_med_bp": 1,
+            "soma_med_bp": 1,
             **{f"germ_{s}": 1 for s in stats},
             **{f"soma_{s}": 1 for s in stats},
         })
     )
 
-    inst_types = (
-        weighted.groupby(group_cols)
-        .apply(instability_type, include_groups=False)
-        .reset_index(name="type")
+    # Instability Type
+    calls["type"] = group.apply(instability_type, include_groups=False)
+    
+    # Phase Error Index
+    cross_cols = [c for c in group_cols if c != "haplotype"]
+    med = (
+        weighted
+        .assign(kind=np.where(weighted["is_somatic"], "som", "bg"))
+        .groupby(group_cols + ["kind"])["tr_len_bp"].median()
+        .unstack("kind")
+        .reindex(columns=["som", "bg"])
     )
 
-    calls = calls.merge(inst_types, on=group_cols, how="left")
+    by_key   = med.groupby(level=cross_cols)
+    n_hap    = by_key["bg"].transform("size")    # haplotypes present in the locus
+    n_bg     = by_key["bg"].transform("count")   # haplotypes with germline reads
+    bg_other = by_key["bg"].transform("sum") - med["bg"]  # valid only when exactly 2 haplotypes
+
+    d_same  = (med["som"] - med["bg"]).abs()
+    d_other = (med["som"] - bg_other).abs()
+    denom   = d_same + d_other
+
+    err = (((d_same - d_other) / denom).where(denom > 0, 0.0)
+    err = err.where((n_hap == 2) & (n_bg == 2) & med["som"].notna())
+    # Normalize 100 would be fully error explainable
+    err = ((err + 1) / 2) * 100
+    calls["PEI"] = err.reindex(calls.index).astype(int)
+
+    # VAF
     calls['vaf'] = (calls['soma_bp_reads'] / calls['coverage']).round(4)
 
     return reads, calls
@@ -373,7 +396,7 @@ def call_main(args):
                 reads.reindex(columns=READS_COLS).to_csv(
                     reads_out, sep='\t', index=False, header=False, na_rep='.')
             if calls is not None:
-                calls.reindex(columns=CALLS_COLS).to_csv(
+                calls.reset_index().reindex(columns=CALLS_COLS).to_csv(
                     calls_out, sep='\t', index=False, header=False, na_rep='.')
 
     reads_out.close()
