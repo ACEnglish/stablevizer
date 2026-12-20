@@ -218,9 +218,6 @@ def instability_caller(samples, sequences, min_delta=10, dust=0):
     """
     reads = []
     region, lookup = build_proto_hap(samples, sequences, dust)
-    # Check the distribution of lengths to ensure that a read isn't just
-    # mis-haplotyped. Do this by calculating the 90/10 boundaries
-
     for proto_hap, seqs in lookup.items():
         if not seqs:
             continue
@@ -263,7 +260,7 @@ def instability_caller(samples, sequences, min_delta=10, dust=0):
             soma_bp_reads=("is_somatic", "sum"),
             # size includes nan, count wouldn't
             coverage=("is_somatic", "size"),
-            germ_bp_med=("tr_len_bp", "median"),
+            germ_bp_med=("germ_bp", "median"),
             soma_bp_medn=("soma_bp", "median"),
             germ_purity=("germ_purity", "mean"),
             soma_purity=("soma_purity", "mean"),
@@ -284,6 +281,10 @@ def instability_caller(samples, sequences, min_delta=10, dust=0):
             **{f"soma_{s}": 1 for s in stats},
         })
     )
+    
+    # Annotate Calls
+    # VAF
+    calls['vaf'] = (calls['soma_bp_reads'] / calls['coverage']).round(4)
 
     # Instability Type
     calls["type"] = group.apply(instability_type, include_groups=False)
@@ -312,9 +313,6 @@ def instability_caller(samples, sequences, min_delta=10, dust=0):
     # Normalize 100 would be fully error explainable
     err = ((err + 1) / 2) * 100
     calls["PEI"] = err.reindex(calls.index).astype(int)
-
-    # VAF
-    calls['vaf'] = (calls['soma_bp_reads'] / calls['coverage']).round(4)
 
     return reads, calls
 
