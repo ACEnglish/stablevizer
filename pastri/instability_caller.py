@@ -308,11 +308,11 @@ def instability_caller(samples, sequences, min_delta=10, dust=0):
     d_other = (med["som"] - bg_other).abs()
     denom   = d_same + d_other
 
-    err = (((d_same - d_other) / denom).where(denom > 0, 0.0)
+    err = ((d_same - d_other) / denom).where(denom > 0, 0.0)
     err = err.where((n_hap == 2) & (n_bg == 2) & med["som"].notna())
     # Normalize 100 would be fully error explainable
-    err = ((err + 1) / 2) * 100
-    calls["PEI"] = err.reindex(calls.index).astype(int)
+    err = (err + 1) * 50
+    calls["PEI"] = err.reindex(calls.index).round(0)
 
     return reads, calls
 
